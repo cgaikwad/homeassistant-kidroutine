@@ -235,10 +235,13 @@ class DailyStateStore:
         """Build the enriched response for the kid dashboard using live chore data."""
         today = date.fromisoformat(date_key)
         monday = today - timedelta(days=today.weekday())
+        # Chores completed on *other* days this week. Today is excluded so a
+        # once-per-week chore stays visible (as done) on the day it was
+        # completed, which keeps undo available.
         done_this_week: set[str] = set()
         for offset in range(7):
             dk = (monday + timedelta(days=offset)).isoformat()
-            if dk in self._days:
+            if dk != date_key and dk in self._days:
                 done_this_week.update(self._days[dk].get("done", []))
         used_keys_this_week = self._compute_used_keys_this_week(date_key, chore_store)
 
