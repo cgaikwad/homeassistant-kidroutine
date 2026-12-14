@@ -55,6 +55,12 @@ def _notify_entities(hass: HomeAssistant, today_data: dict) -> None:
             entity.update_from_today(today_data)
 
 
+async def _refresh_today(hass: HomeAssistant) -> None:
+    """Recompute today's state and push it to sensors (after chore definition edits)."""
+    chore_store, daily_store = _stores(hass)
+    _notify_entities(hass, await daily_store.async_get_today(chore_store))
+
+
 def _notify_screen_time_entities(hass: HomeAssistant, state: dict) -> None:
     """Push updated screen time state to HA sensor entities."""
     for key in ("screen_time_today_sensor", "screen_time_week_sensor"):
@@ -167,6 +173,7 @@ async def ws_add_chore(hass: HomeAssistant, connection, msg: dict) -> None:
         week_interval=msg.get("week_interval", 1),
         week_anchor=msg.get("week_anchor", ""),
     )
+    await _refresh_today(hass)
     connection.send_result(msg["id"], {"chore": chore})
 
 
@@ -201,6 +208,7 @@ async def ws_update_chore(hass: HomeAssistant, connection, msg: dict) -> None:
     if chore is None:
         connection.send_error(msg["id"], "not_found", "Chore not found")
         return
+    await _refresh_today(hass)
     connection.send_result(msg["id"], {"chore": chore})
 
 
@@ -240,6 +248,7 @@ async def ws_delete_chore(hass: HomeAssistant, connection, msg: dict) -> None:
     if not success:
         connection.send_error(msg["id"], "not_found", "Chore not found")
         return
+    await _refresh_today(hass)
     connection.send_result(msg["id"], {"success": True})
 
 
