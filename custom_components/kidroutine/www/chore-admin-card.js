@@ -147,7 +147,56 @@ class ChoreAdminCard extends HTMLElement {
           text-decoration: line-through;
         }
 
-        .item-actions { display: flex; gap: 6px; flex-shrink: 0; }
+        .item-actions { display: flex; gap: 6px; flex-shrink: 0; align-items: center; }
+
+        .group-title {
+          font-size: 0.75rem;
+          font-weight: 600;
+          text-transform: uppercase;
+          letter-spacing: 0.05em;
+          color: var(--secondary-text-color);
+          margin: 14px 0 2px;
+        }
+        .group-title:first-child { margin-top: 0; }
+
+        /* ── On/off switch ── */
+        .switch {
+          position: relative;
+          display: inline-block;
+          width: 36px;
+          height: 20px;
+          margin: 0 4px 0 0;
+          flex-shrink: 0;
+          cursor: pointer;
+        }
+        .switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+        .switch .track {
+          position: absolute;
+          inset: 0;
+          background: var(--disabled-color, #bdbdbd);
+          border-radius: 10px;
+          transition: background 0.15s;
+        }
+        .switch .track::before {
+          content: "";
+          position: absolute;
+          width: 16px;
+          height: 16px;
+          left: 2px;
+          top: 2px;
+          background: #fff;
+          border-radius: 50%;
+          transition: transform 0.15s;
+        }
+        .switch input:checked + .track { background: var(--primary-color); }
+        .switch input:checked + .track::before { transform: translateX(16px); }
+        .switch input:focus-visible + .track { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+
+        .field-hint {
+          font-size: 0.8rem;
+          color: var(--secondary-text-color);
+          margin-top: 4px;
+        }
 
         /* ── Chore form ── */
         .form-panel {
@@ -440,8 +489,8 @@ class ChoreAdminCard extends HTMLElement {
             <span class="section-title">Chores</span>
             <button class="btn-primary" id="btn-add">+ Add Chore</button>
           </div>
+          <div id="add-form-slot"></div>
           <div id="chore-list"><div class="loading">Loading…</div></div>
-          <div id="form-area" style="display:none"></div>
         </div>
 
         <!-- Screen time section -->
@@ -463,7 +512,7 @@ class ChoreAdminCard extends HTMLElement {
     `;
 
     this.shadowRoot.getElementById("btn-add").addEventListener("click", () =>
-      this._showForm(null)
+      this._showForm(null, { anchor: null })
     );
   }
 
@@ -491,7 +540,19 @@ class ChoreAdminCard extends HTMLElement {
     if (mode === "daily") return "daily";
     if (mode === "weekly_once") return "weekly_once";
     const days = [...root.querySelectorAll(".day-cb:checked")].map((cb) => cb.value);
-    return days.length ? `weekly:${days.join(",")}` : "daily";
+    return days.length ? `weekly:${days.join(",")}` : null; // null = no days picked
+  }
+
+  _fmtIsoDate(iso) {
+    if (!iso) return "?";
+    const [y, m, d] = iso.split("-").map(Number);
+    return this._fmtShort(new Date(y, m - 1, d));
+  }
+
+  _scheduleLabel(sched) {
+    if (sched.mode === "daily") return "Daily";
+    if (sched.mode === "weekly_once") return "Once a week (any day)";
+    return sched.days.map((d) => d.charAt(0).toUpperCase() + d.slice(1, 3)).join(", ");
   }
 
   // ── Every-N-weeks helpers (local dates, not UTC) ──────────────────────────
@@ -547,6 +608,8 @@ class ChoreAdminCard extends HTMLElement {
 
   _renderList() {
     const container = this.shadowRoot.getElementById("chore-list");
+    // Re-rendering the list destroys any inline form anchored inside it.
+    if (this.shadowRoot.getElementById("form-area")?.closest("#chore-list")) this._closeForm();
     container.innerHTML = "";
 
     if (!this._chores || this._chores.length === 0) {
@@ -554,55 +617,111 @@ class ChoreAdminCard extends HTMLElement {
       return;
     }
 
-    for (const chore of this._chores) {
-      const item = document.createElement("div");
-      item.className = `chore-item${chore.enabled ? "" : " disabled"}`;
+    const groups = [
+      { key: "daily",       title: "Every day" },
+      { key: "weekly",      title: "Specific days" },
+      { key: "weekly_once", title: "Once a week" },
+      { key: "goal",        title: "Goals" },
+    ];
+    const groupOf = (c) => (c.type === "goal" ? "goal" : this._parseSchedule(c.schedule).mode);
+    const byName = (a, b) =>
+      (a.enabled === false) - (b.enabled === false) ||
+      a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
 
-      let schedLabel, typeLabel, goalBadge = "";
-      if (chore.type === "goal") {
-        schedLabel = `${chore.period_start || "?"} – ${chore.period_end || "?"}`;
-        typeLabel  = `Goal: ${chore.goal_count || 1} times`;
-        goalBadge  = `<span class="badge-goal">GOAL</span>`;
-      } else {
-        const sched = this._parseSchedule(chore.schedule);
-        schedLabel = sched.mode === "daily" ? "Daily"
-          : sched.mode === "weekly_once" ? "Once per week"
-          : sched.days.map((d) => d.charAt(0).toUpperCase() + d.slice(1)).join(", ");
-        schedLabel += this._repeatLabel(chore);
-        typeLabel = chore.type === "choice"
-          ? this._choiceLabel(chore.options || [])
-          : "Regular";
-      }
-
-      item.innerHTML = `
-        <div class="chore-info">
-          <div class="chore-item-name">${this._esc(chore.name)}${goalBadge}</div>
-          <div class="chore-item-meta">${schedLabel} · ${typeLabel}${chore.enabled ? "" : " · disabled"}</div>
-        </div>
-        <div class="item-actions">
-          <button class="btn-ghost btn-sm btn-edit">Edit</button>
-          <button class="btn-danger btn-sm btn-delete">Delete</button>
-        </div>
-      `;
-
-      item.querySelector(".btn-edit").addEventListener("click", () => this._showForm(chore));
-      item.querySelector(".btn-delete").addEventListener("click", () =>
-        this._deleteChore(chore.id, chore.name)
-      );
-
-      container.appendChild(item);
+    for (const group of groups) {
+      const chores = this._chores.filter((c) => groupOf(c) === group.key).sort(byName);
+      if (!chores.length) continue;
+      const title = document.createElement("div");
+      title.className = "group-title";
+      title.textContent = group.title;
+      container.appendChild(title);
+      for (const chore of chores) container.appendChild(this._renderItem(chore));
     }
+  }
+
+  _renderItem(chore) {
+    const enabled = chore.enabled !== false;
+    const item = document.createElement("div");
+    item.className = `chore-item${enabled ? "" : " disabled"}`;
+
+    let schedLabel, typeLabel, goalBadge = "";
+    if (chore.type === "goal") {
+      schedLabel = `${this._fmtIsoDate(chore.period_start)} – ${this._fmtIsoDate(chore.period_end)}`;
+      typeLabel  = `Goal: ${chore.goal_count || 1} times`;
+      goalBadge  = `<span class="badge-goal">GOAL</span>`;
+    } else {
+      schedLabel = this._scheduleLabel(this._parseSchedule(chore.schedule)) + this._repeatLabel(chore);
+      typeLabel = chore.type === "choice"
+        ? this._choiceLabel(chore.options || [])
+        : "Regular";
+    }
+
+    item.innerHTML = `
+      <div class="chore-info">
+        <div class="chore-item-name">${this._esc(chore.name)}${goalBadge}</div>
+        <div class="chore-item-meta">${schedLabel} · ${typeLabel}${enabled ? "" : " · off"}</div>
+      </div>
+      <div class="item-actions">
+        <label class="switch" title="${enabled ? "On — tap to turn off" : "Off — tap to turn on"}">
+          <input type="checkbox" class="toggle-enabled"${enabled ? " checked" : ""}>
+          <span class="track"></span>
+        </label>
+        <button class="btn-ghost btn-sm btn-edit">Edit</button>
+        <button class="btn-ghost btn-sm btn-copy">Copy</button>
+        <button class="btn-danger btn-sm btn-delete">Delete</button>
+      </div>
+    `;
+
+    item.querySelector(".toggle-enabled").addEventListener("change", (e) =>
+      this._setEnabled(chore, e.target.checked)
+    );
+    item.querySelector(".btn-edit").addEventListener("click", () =>
+      this._showForm(chore, { anchor: item })
+    );
+    item.querySelector(".btn-copy").addEventListener("click", () =>
+      this._showForm(chore, { anchor: item, copy: true })
+    );
+    item.querySelector(".btn-delete").addEventListener("click", () =>
+      this._deleteChore(chore.id, chore.name)
+    );
+    return item;
+  }
+
+  async _setEnabled(chore, enabled) {
+    try {
+      await this._ws("kidroutine/update_chore", { chore_id: chore.id, enabled });
+      await this._loadChores();
+    } catch (e) {
+      this._showError(String(e?.message || e));
+    }
+  }
+
+  _closeForm() {
+    this.shadowRoot.getElementById("form-area")?.remove();
   }
 
   // ── Chore form ────────────────────────────────────────────────────────────
 
-  _showForm(chore) {
-    const formArea = this.shadowRoot.getElementById("form-area");
-    formArea.style.display = "block";
-    const isEdit = chore !== null;
-    const sched = isEdit ? this._parseSchedule(chore.schedule) : { mode: "daily", days: [] };
-    const choreType = isEdit ? chore.type : "regular";
-    const options = isEdit && chore.options ? [...chore.options] : [];
+  /**
+   * Open the add/edit form. `anchor` is the chore row to open beneath (null =
+   * top of the list); `copy` pre-fills from `chore` but saves as a new chore.
+   */
+  _showForm(chore, { anchor = null, copy = false } = {}) {
+    this._closeForm();
+    const formArea = document.createElement("div");
+    formArea.id = "form-area";
+    if (anchor) {
+      anchor.after(formArea);
+    } else {
+      this.shadowRoot.getElementById("add-form-slot").appendChild(formArea);
+    }
+
+    const hasSource = chore !== null;           // fields pre-filled from a chore
+    const isEdit = hasSource && !copy;          // saves back to that chore
+    const sched = hasSource ? this._parseSchedule(chore.schedule) : { mode: "daily", days: [] };
+    const choreType = hasSource ? chore.type : "regular";
+    const options = hasSource && chore.options ? [...chore.options] : [];
+    const initialName = !hasSource ? "" : copy ? `${chore.name} (copy)` : chore.name;
 
     const dayNames  = ["monday","tuesday","wednesday","thursday","friday","saturday","sunday"];
     const dayLabels = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
@@ -617,11 +736,11 @@ class ChoreAdminCard extends HTMLElement {
       .join("");
 
     const isGoal = choreType === "goal";
-    const goalCount = isEdit && chore.goal_count ? chore.goal_count : 5;
-    const periodStart = isEdit && chore.period_start ? chore.period_start : "";
-    const periodEnd   = isEdit && chore.period_end   ? chore.period_end   : "";
-    const weekInterval = isEdit && chore.week_interval ? chore.week_interval : 1;
-    const weekAnchor   = isEdit && chore.week_anchor
+    const goalCount = hasSource && chore.goal_count ? chore.goal_count : 5;
+    const periodStart = hasSource && chore.period_start ? chore.period_start : "";
+    const periodEnd   = hasSource && chore.period_end   ? chore.period_end   : "";
+    const weekInterval = hasSource && chore.week_interval ? chore.week_interval : 1;
+    const weekAnchor   = hasSource && chore.week_anchor
       ? chore.week_anchor
       : this._isoLocal(this._mondayOf(this._isoLocal(new Date())));
     const repeatOpts = [1, 2, 3, 4]
@@ -630,18 +749,18 @@ class ChoreAdminCard extends HTMLElement {
 
     formArea.innerHTML = `
       <div class="form-panel">
-        <div class="form-title">${isEdit ? "Edit Chore" : "Add Chore"}</div>
+        <div class="form-title">${isEdit ? "Edit Chore" : copy ? "Copy Chore" : "Add Chore"}</div>
 
         <div class="field">
           <label>Chore Name</label>
-          <input type="text" id="f-name" value="${this._esc(isEdit ? chore.name : "")}" placeholder="e.g. Make Bed">
+          <input type="text" id="f-name" value="${this._esc(initialName)}" placeholder="e.g. Make Bed">
         </div>
 
         <div class="field" id="schedule-field" style="${isGoal ? "display:none" : ""}">
           <label>Schedule</label>
           <div class="radio-group">
             <label><input type="radio" name="sched" value="daily"${sched.mode === "daily" ? " checked" : ""}> Daily</label>
-            <label><input type="radio" name="sched" value="weekly_once"${sched.mode === "weekly_once" ? " checked" : ""}> Once this week (any day)</label>
+            <label><input type="radio" name="sched" value="weekly_once"${sched.mode === "weekly_once" ? " checked" : ""}> Once a week (any day)</label>
             <label><input type="radio" name="sched" value="weekly"${sched.mode === "weekly" ? " checked" : ""}> Specific days</label>
           </div>
           <div class="day-picker check-group" id="day-picker" style="${sched.mode === "weekly" ? "" : "display:none"}">
@@ -675,6 +794,11 @@ class ChoreAdminCard extends HTMLElement {
           <label>Options (child picks one)</label>
           <div class="options-list" id="options-list"></div>
           <button class="btn-ghost btn-sm" id="btn-add-option" style="margin-top:6px">+ Add option</button>
+          <div class="field-hint">
+            Group key (optional): options that share a key can only be picked once per week,
+            across all pick-a-chores. E.g. give "Vacuum" in two different chores the key
+            <code>vacuum</code> so it isn't done twice in one week.
+          </div>
         </div>
 
         <div class="field goal-fields" id="goal-fields" style="${isGoal ? "" : "display:none"}">
@@ -742,11 +866,20 @@ class ChoreAdminCard extends HTMLElement {
       this._saveChore(formArea, isEdit ? chore.id : null)
     );
 
-    formArea.querySelector("#btn-cancel").addEventListener("click", () => {
-      formArea.style.display = "none";
-      formArea.innerHTML = "";
+    formArea.querySelector("#btn-cancel").addEventListener("click", () => this._closeForm());
+
+    // Enter in the name field saves; Escape anywhere in the form cancels.
+    formArea.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        this._closeForm();
+      } else if (e.key === "Enter" && e.target.id === "f-name") {
+        e.preventDefault();
+        this._saveChore(formArea, isEdit ? chore.id : null);
+      }
     });
 
+    formArea.scrollIntoView({ block: "nearest", behavior: "smooth" });
     setTimeout(() => formArea.querySelector("#f-name")?.focus(), 50);
   }
 
@@ -759,7 +892,7 @@ class ChoreAdminCard extends HTMLElement {
       ? value.week_anchor
       : this._isoLocal(this._mondayOf(this._isoLocal(new Date())));
     const repeatOpts = [1, 2, 3, 4]
-      .map((n) => `<option value="${n}"${n === interval ? " selected" : ""}>${n === 1 ? "Every week" : `Every ${n} weeks`}</option>`)
+      .map((n) => `<option value="${n}"${n === interval ? " selected" : ""}>${n === 1 ? "Repeat: every week" : `Repeat: every ${n} weeks`}</option>`)
       .join("");
     const row = document.createElement("div");
     row.className = "option-item";
@@ -813,6 +946,10 @@ class ChoreAdminCard extends HTMLElement {
       params = { name, schedule: "", chore_type, options: [], goal_count, period_start, period_end, week_interval: 1, week_anchor: "" };
     } else {
       const schedule = this._buildScheduleFromForm(formRoot);
+      if (!schedule) {
+        this._showFormError(formRoot, "Pick at least one day, or choose a different schedule.");
+        return;
+      }
       const options  = [...formRoot.querySelectorAll(".option-item")]
         .map((row) => {
           const week_interval = parseInt(row.querySelector(".opt-interval").value, 10) || 1;
@@ -850,9 +987,7 @@ class ChoreAdminCard extends HTMLElement {
       } else {
         await this._ws("kidroutine/add_chore", { ...params, enabled: true });
       }
-      const formArea = this.shadowRoot.getElementById("form-area");
-      formArea.style.display = "none";
-      formArea.innerHTML = "";
+      this._closeForm();
       await this._loadChores();
     } catch (e) {
       this._showFormError(formRoot, String(e?.message || e));
@@ -1073,6 +1208,7 @@ class ChoreAdminCard extends HTMLElement {
       <input type="number" class="du-edit-input" min="0" max="1440" step="1" value="${Math.round(curMins)}" placeholder="min">
       <button class="btn-primary btn-sm du-save-btn">Save</button>
       <button class="btn-ghost btn-sm du-cancel-btn">✕</button>
+      <span class="error-msg du-error" style="margin-top:0;display:none"></span>
     `;
     row.insertBefore(form, editBtn);
     form.querySelector(".du-edit-input").focus();
@@ -1081,7 +1217,12 @@ class ChoreAdminCard extends HTMLElement {
 
     form.querySelector(".du-save-btn").addEventListener("click", async () => {
       const newMins = parseFloat(form.querySelector(".du-edit-input").value);
-      if (isNaN(newMins) || newMins < 0) return;
+      const errEl = form.querySelector(".du-error");
+      if (isNaN(newMins) || newMins < 0 || newMins > 1440) {
+        errEl.textContent = "0–1440";
+        errEl.style.display = "";
+        return;
+      }
       try {
         this._stState = await this._ws("kidroutine/screen_time_set_day", {
           date: dateStr,
@@ -1089,7 +1230,8 @@ class ChoreAdminCard extends HTMLElement {
         });
         this._renderScreenTime();
       } catch (e) {
-        alert(`Error: ${e?.message || e}`);
+        errEl.textContent = String(e?.message || e);
+        errEl.style.display = "";
       }
     });
   }
