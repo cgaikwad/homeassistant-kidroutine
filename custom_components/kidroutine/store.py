@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 from .const import (
     DAYS_OF_WEEK,
@@ -16,6 +17,11 @@ from .const import (
     STORAGE_KEY_SCREEN_TIME,
     STORAGE_VERSION,
 )
+
+
+def _today() -> date:
+    """Today's date in HA's configured timezone (not the host OS timezone)."""
+    return dt_util.now().date()
 
 
 def _normalise_options(raw: list) -> list[dict]:
@@ -300,7 +306,7 @@ class DailyStateStore:
         }
 
     async def async_get_today(self, chore_store: ChoreDefinitionStore) -> dict:
-        date_key = date.today().isoformat()
+        date_key = _today().isoformat()
         day = self._get_day(date_key)
         return self._build_today_response(day, chore_store, date_key)
 
@@ -310,7 +316,7 @@ class DailyStateStore:
         done: bool,
         chore_store: ChoreDefinitionStore,
     ) -> dict:
-        date_key = date.today().isoformat()
+        date_key = _today().isoformat()
         day = self._days.setdefault(
             date_key, {"done": [], "choices": {}, "done_names": {}}
         )
@@ -328,11 +334,17 @@ class DailyStateStore:
         else:
             if chore_id in done_list:
                 done_list.remove(chore_id)
-            # Clear the choice and rebuild used_keys so the group key is freed.
+            # Clear the choice and free the option key it consumed today.
             choices: dict = day.setdefault("choices", {})
-            if chore_id in choices:
-                del choices[chore_id]
-            day["used_keys"] = list(self._compute_used_keys_this_week(date_key, chore_store))
+            chosen_label = choices.pop(chore_id, None)
+            chore = chore_store.get(chore_id)
+            if chosen_label is not None and chore:
+                for opt in _normalise_options(chore.get("options", [])):
+                    if opt["label"] == chosen_label and opt["key"]:
+                        used_keys: list = day.get("used_keys", [])
+                        if opt["key"] in used_keys:
+                            used_keys.remove(opt["key"])
+                        break
 
         await self._save(chore_store.get_config()["history_days"])
         return self._build_today_response(day, chore_store, date_key)
@@ -343,7 +355,7 @@ class DailyStateStore:
         choice: str,
         chore_store: ChoreDefinitionStore,
     ) -> dict:
-        date_key = date.today().isoformat()
+        date_key = _today().isoformat()
         day = self._days.setdefault(
             date_key, {"done": [], "choices": {}, "done_names": {}}
         )
@@ -440,7 +452,7 @@ class ScreenTimeStore:
             del self._sessions[old_key]
 
     def get_today_minutes(self) -> float:
-        return self._sessions.get(date.today().isoformat(), {}).get("used_minutes", 0.0)
+        return self._sessions.get(_today().isoformat(), {}).get("used_minutes", 0.0)
 
     def get_week_total(self, today: date) -> float:
         monday = today - timedelta(days=today.weekday())
@@ -473,7 +485,7 @@ class ScreenTimeStore:
         return result
 
     def get_state(self) -> dict:
-        today = date.today()
+        today = _today()
         week_days = self.get_week_days(today)
         return {
             "today_minutes": self.get_today_minutes(),
@@ -485,7 +497,7 @@ class ScreenTimeStore:
         }
 
     async def async_start_session(self) -> dict:
-        today = date.today()
+        today = _today()
         today_min = self.get_today_minutes()
         week_min = self.get_week_total(today)
 
@@ -508,7 +520,7 @@ class ScreenTimeStore:
         now = datetime.now(timezone.utc)
         elapsed = (now - start).total_seconds() / 60
 
-        today = date.today()
+        today = _today()
         today_key = today.isoformat()
         today_min = self.get_today_minutes()
         added = elapsed

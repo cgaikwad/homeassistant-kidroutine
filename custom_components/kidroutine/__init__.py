@@ -67,6 +67,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             entity = hass.data[DOMAIN].get(key)
             if entity is not None:
                 entity.update_from_today(data)
+        st_state = hass.data[DOMAIN]["screen_time_store"].get_state()
+        for key in ("screen_time_today_sensor", "screen_time_week_sensor"):
+            entity = hass.data[DOMAIN].get(key)
+            if entity is not None:
+                entity.update_from_state(st_state)
 
     hass.data[DOMAIN]["_unsub_midnight"] = async_track_time_change(
         hass, _midnight_reset, hour=0, minute=0, second=0
